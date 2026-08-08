@@ -26,6 +26,7 @@ export default function Page() {
   const [billId, setBillId] = useState<number | null>(null);
   const [totalBilled, setTotalBilled] = useState(0);
   const [totalPaid, setTotalPaid] = useState(0);
+  const [history, setHistory] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -57,6 +58,7 @@ export default function Page() {
       setBillId(res.data?.id ?? null);
       setTotalBilled(res.data?.totalBilled ?? 0);
       setTotalPaid(res.data?.totalPaid ?? 0);
+      setHistory(res.data?.history ?? []);
     }
   };
 
@@ -122,6 +124,7 @@ export default function Page() {
         month={billMonth}
         totalBilled={totalBilled}
         totalPaid={totalPaid}
+        history={history}
       />
       {!!error && (
         <Text className="text-red-500 text-center px-4 pb-4">{error}</Text>

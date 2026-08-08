@@ -16,7 +16,7 @@ export default function Floors() {
       style={{ backgroundColor: Colors.background }}
     >
       <Header />
-      <FloorOverview />
+      <FloorOverview refresh={refresh} />
       <PropertyFloors />
       <InfoCard refresh={refresh} />
       <AddNewFloorBtn onFloorAdded={() => setRefresh((r) => r + 1)} />

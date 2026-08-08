@@ -13,6 +13,15 @@ import {
   View,
 } from "react-native";
 
+type HistoryItem = {
+  id: number;
+  month: string;
+  status: string;
+  totalBilled: number;
+  totalPaid: number;
+  remaining: number;
+};
+
 type Props = {
   floorId: string;
   editable: boolean;
@@ -24,6 +33,7 @@ type Props = {
   month?: string | null;
   totalBilled?: number;
   totalPaid?: number;
+  history?: HistoryItem[];
 };
 
 const FIELDS = [
@@ -88,6 +98,7 @@ export default function FloorDetails({
   month,
   totalBilled = 0,
   totalPaid = 0,
+  history = [],
 }: Props) {
   const [paymentAmount, setPaymentAmount] = useState("");
 
@@ -102,6 +113,12 @@ export default function FloorDetails({
 
   const remaining = Math.max(totalBilled - totalPaid, 0);
   const isFullyPaid = totalBilled > 0 && totalPaid >= totalBilled;
+
+  const formatMonth = (m: string) =>
+    new Date(m).toLocaleDateString("en-US", {
+      month: "short",
+      year: "numeric",
+    });
 
   const handleAddPayment = () => {
     const amount = Number(paymentAmount);
@@ -296,6 +313,48 @@ export default function FloorDetails({
               >
                 <Text className="text-white font-bold text-sm">Add</Text>
               </Pressable>
+            </View>
+          </View>
+        )}
+
+        {/* PAYMENT/Bill HISTORY */}
+        {history.length > 0 && (
+          <View className="rounded-3xl bg-slate-800 border border-slate-700 p-4">
+            <Text className="text-white text-[15px] font-semibold mb-3">
+              Bill History
+            </Text>
+
+            <View className="gap-2">
+              {history.map((h) => (
+                <View
+                  key={h.id}
+                  className="flex-row items-center justify-between rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3"
+                >
+                  <View className="flex-1">
+                    <Text className="text-white font-semibold text-sm">
+                      {formatMonth(h.month)}
+                    </Text>
+                    <Text className="text-slate-500 text-xs mt-0.5">
+                      Billed: NRS {h.totalBilled.toLocaleString()}
+                    </Text>
+                  </View>
+
+                  <View className="items-end">
+                    <Text
+                      className={`text-xs font-bold capitalize ${
+                        h.status === "paid"
+                          ? "text-emerald-400"
+                          : "text-amber-400"
+                      }`}
+                    >
+                      {h.status}
+                    </Text>
+                    <Text className="text-slate-400 text-xs mt-0.5">
+                      Due: NRS {Math.max(h.remaining, 0).toLocaleString()}
+                    </Text>
+                  </View>
+                </View>
+              ))}
             </View>
           </View>
         )}

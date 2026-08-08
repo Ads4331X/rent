@@ -1,5 +1,9 @@
 import { supabase } from "@/lib/supabase";
-import { deleteFloor, getFloorWithBills } from "@/services/floorServices";
+import {
+  deleteFloor,
+  ensureCurrentBills,
+  getFloorWithBills,
+} from "@/services/floorServices";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { FlatList, Text, View } from "react-native";
@@ -11,7 +15,8 @@ export default function InfoCard({ refresh }: { refresh: number }) {
   const [floors, setFloors] = useState<Floor[]>([]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    fetchFloors();
+    // Auto-adder: ensure this month's bills exist, then fetch.
+    ensureCurrentBills().then(() => fetchFloors());
 
     const existing = supabase
       .getChannels()
