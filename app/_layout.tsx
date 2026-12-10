@@ -1,4 +1,9 @@
+import { ThemeProvider } from "@/lib/ThemeContext";
 import { supabase } from "@/lib/supabase";
+import {
+  configureAndroidChannel,
+  registerForPushNotifications,
+} from "@/services/notificationServices";
 import { router, Stack, useSegments } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -65,12 +70,21 @@ export default function RootLayout() {
     if (session !== undefined) hasNavigated.current = false;
   }, [session]);
 
+  // Set up push notifications once a user is logged in.
+  useEffect(() => {
+    if (!session) return;
+    configureAndroidChannel();
+    registerForPushNotifications().catch(() => {});
+  }, [session]);
+
   // Render nothing until we know the auth state — no flash possible
   if (session === undefined) return null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <Stack screenOptions={{ headerShown: false }} />
-    </GestureHandlerRootView>
+    <ThemeProvider>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <Stack screenOptions={{ headerShown: false }} />
+      </GestureHandlerRootView>
+    </ThemeProvider>
   );
 }

@@ -3,7 +3,6 @@ import { InputPassword } from "@/components/ui/input/InputPassword";
 import { InputUsername } from "@/components/ui/input/InputUsername";
 import { OtherLoginMethods } from "@/components/ui/OtherLoginMethods";
 import { signUpUser } from "@/services/authServices";
-import { createUserProfile } from "@/services/userServices";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -68,8 +67,9 @@ export default function Signup() {
     setLoading(true);
     setError("");
 
-    // Step 1: Create the auth user — Supabase generates the userId
-    const authResult = await signUpUser({ email, password });
+    // Step 1: Create the auth user — Supabase generates the userId.
+    // A DB trigger (handle_new_user) creates the public.users profile row.
+    const authResult = await signUpUser({ email, password, username });
 
     if (!authResult.success || !authResult.data?.user?.id) {
       setError(authResult.error ?? "Signup failed. Please try again.");
@@ -77,18 +77,7 @@ export default function Signup() {
       return;
     }
 
-    const userId = authResult.data.user.id;
-
-    // Step 2: Create the public profile using the generated userId
-    const profileResult = await createUserProfile({ userId, username, email });
-
     setLoading(false);
-
-    if (!profileResult.success) {
-      setError(profileResult.error ?? "Failed to create profile.");
-      return;
-    }
-
     router.replace("/auth/Login");
   };
 

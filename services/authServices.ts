@@ -15,14 +15,31 @@ export const loginUser = async ({ email, password }: any) => {
   return { success: true, data };
 };
 
-export const signUpUser = async ({ email, password }: any) => {
+export const signUpUser = async ({ email, password, username }: any) => {
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
+    options: { data: { username } },
   });
 
   if (error) return { success: false, error: error.message };
   return { success: true, data };
+};
+
+export const resetPassword = async (email: string) => {
+  const redirectTo = Linking.createURL("/auth/reset-password");
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo,
+  });
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+};
+
+export const updatePassword = async (newPassword: string) => {
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) return { success: false, error: error.message };
+  return { success: true };
 };
 
 export const signInWithOAuth = async (

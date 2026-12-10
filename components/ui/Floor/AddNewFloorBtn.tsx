@@ -136,7 +136,7 @@ export default function AddNewFloorBtn({ onFloorAdded }: Props) {
     defaultRent: 10000,
     defaultWater: 100,
     defaultGarbage: 200,
-    defaultElectricityUnit: 1,
+    defaultElectricityUnit: 12,
   };
   const [defaultValErrors, setDefaultValErrors] = useState({
     rentError: "",
@@ -239,7 +239,7 @@ export default function AddNewFloorBtn({ onFloorAdded }: Props) {
                   Add New Floor
                 </Text>
                 <Text className="text-slate-500 text-xs">
-                  Give your floor a unique name
+                  Name, rates and first bill
                 </Text>
               </View>
             </View>
@@ -298,7 +298,7 @@ export default function AddNewFloorBtn({ onFloorAdded }: Props) {
           </Text>
 
           <CounterRow
-            label="Rent"
+            label="Monthly Rent"
             value={form.defaultRent}
             onChange={(v) => handleChange("defaultRent", v)}
             step={1000}
@@ -306,6 +306,7 @@ export default function AddNewFloorBtn({ onFloorAdded }: Props) {
             color="#f43f5e"
             bg="rgba(244,63,94,0.15)"
             error={defaultValErrors.rentError}
+            suffix="/month"
           />
 
           <CounterRow
@@ -317,10 +318,11 @@ export default function AddNewFloorBtn({ onFloorAdded }: Props) {
             color="#38bdf8"
             bg="rgba(56,189,248,0.15)"
             error={defaultValErrors.waterError}
+            suffix="/month"
           />
 
           <CounterRow
-            label="Electricity"
+            label="Electricity Rate (NPR per unit)"
             value={form.defaultElectricityUnit}
             onChange={(v) => handleChange("defaultElectricityUnit", v)}
             step={1}
@@ -340,7 +342,35 @@ export default function AddNewFloorBtn({ onFloorAdded }: Props) {
             color="#34d399"
             bg="rgba(52,211,153,0.15)"
             error={defaultValErrors.garbageError}
+            suffix="/month"
           />
+
+          {/* Fixed-charges preview */}
+          <View
+            className="bg-slate-950 rounded-xl border border-slate-700 p-4"
+            style={{ marginBottom: 8 }}
+          >
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1 pr-2">
+                <Text className="text-slate-300 text-sm font-semibold">
+                  Monthly fixed charges
+                </Text>
+                <Text className="text-slate-500 text-[11px] mt-0.5">
+                  Rent + water + garbage
+                </Text>
+              </View>
+              <Text className="text-rose-400 font-bold text-base">
+                NRS{" "}
+                {(form.defaultRent + form.defaultWater + form.defaultGarbage).toLocaleString()}
+              </Text>
+            </View>
+            <View className="flex-row items-center justify-between mt-2 pt-2 border-t border-slate-800">
+              <Text className="text-slate-400 text-[11px]">+ Electricity</Text>
+              <Text className="text-amber-400 text-[11px] font-semibold">
+                Rs {form.defaultElectricityUnit || 0}/unit from meter readings
+              </Text>
+            </View>
+          </View>
         </BottomSheetScrollView>
       </BottomSheet>
     </>

@@ -1,70 +1,143 @@
 import { supabase } from "@/lib/supabase";
+import { useTheme } from "@/lib/ThemeContext";
 import { Image } from "expo-image";
-import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+const getInitials = (name: string) => {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "";
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+};
+
 export default function Header() {
+  const { palette } = useTheme();
   const [username, setUsername] = useState("");
   const [profilePic, setProfilePic] = useState<string | null>(null);
+  const [initials, setInitials] = useState("");
 
-  useEffect(() => {
-    const getUserInfo = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) return;
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
 
-      const metadata = session.user.user_metadata;
+      const getUserInfo = async () => {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (!session) return;
 
-      // OAuth users (Google, GitHub, Facebook) have these in metadata
-      if (metadata?.user_name || metadata?.full_name) {
-        setUsername(metadata.user_name ?? metadata.full_name);
-        setProfilePic(metadata.avatar_url ?? null);
-        return;
-      }
+        const metadata = session.user.user_metadata ?? {};
 
-      // Email/password users — fetch from public.users table
-      const { data, error } = await supabase
-        .from("users")
-        .select("username")
-        .eq("id", session.user.id)
-        .single();
+        // OAuth providers (Google, GitHub, Facebook) expose these in metadata
+        let name: string =
+          metadata.user_name ?? metadata.full_name ?? metadata.name ?? "";
+        let pic: string | null = metadata.avatar_url ?? metadata.picture ?? null;
 
-      if (!error && data?.username) {
-        setUsername(data.username);
-      }
-    };
+        // Email/password users — read from public.users (may not exist yet)
+        const { data } = await supabase
+          .from("users")
+          .select("username, profile_pic")
+          .eq("id", session.user.id)
+          .maybeSingle();
 
-    getUserInfo();
-  }, []);
+        if (data?.username) name = data.username;
+        if (data?.profile_pic) pic = data.profile_pic;
+
+        // Last resort: derive a name from the email address
+        if (!name && session.user.email) {
+          name = session.user.email.split("@")[0];
+        }
+
+        if (!active) return;
+        setUsername(name);
+        setProfilePic(pic);
+        setInitials(getInitials(name));
+      };
+
+      getUserInfo();
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
+
+  const chipStyle = {
+    backgroundColor: palette.surfaceAlt,
+    borderColor: palette.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  } as const;
 
   return (
-    <View className="px-4 pt-2 pb-3 border-b border-slate-800 bg-slate-950">
+    <View
+      style={{
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: palette.border,
+        backgroundColor: palette.background,
+      }}
+    >
       <View className="flex-row justify-between items-center">
         <View className="flex-row items-center gap-3">
           {profilePic ? (
-            <Image style={{ width: 36, height: 36, borderRadius: 18 }} source={{ uri: profilePic }} cachePolicy="memory-disk" />
+            <Image
+              style={{ width: 36, height: 36, borderRadius: 18 }}
+              source={{ uri: profilePic }}
+              cachePolicy="memory-disk"
+            />
           ) : (
-            <View className="rounded-full bg-rose-500/20 border border-rose-500/30 w-9 h-9 items-center justify-center">
-              <Text className="text-rose-400 text-sm font-bold">{username ? username[0].toUpperCase() : "?"}</Text>
+            <View
+              style={{
+                backgroundColor: palette.primarySoft,
+                borderColor: palette.border,
+                borderWidth: 1,
+              }}
+              className="rounded-full w-9 h-9 items-center justify-center"
+            >
+              <Text style={{ color: palette.primary }} className="text-sm font-bold">
+                {initials || "?"}
+              </Text>
             </View>
           )}
           <View>
-            <Text className="text-slate-400 text-xs">Welcome back</Text>
-            <Text className="text-white font-semibold text-base">{username || "Owner"}</Text>
+            <Text style={{ color: palette.subtext }} className="text-xs">
+              Welcome back
+            </Text>
+            <Text style={{ color: palette.text }} className="font-semibold text-base">
+              {username || "Owner"}
+            </Text>
           </View>
         </View>
-        <Pressable className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2" onPress={() => supabase.auth.signOut()}>
-          <Text className="text-slate-200 text-xs font-medium">Logout</Text>
+        <Pressable
+          onPress={() => supabase.auth.signOut()}
+          style={{ ...chipStyle, paddingHorizontal: 12 }}
+        >
+          <Text style={{ color: palette.subtext }} className="text-xs font-medium">
+            Logout
+          </Text>
         </Pressable>
       </View>
       <View className="flex-row gap-2 mt-3">
-        <Pressable onPress={() => router.push("/reports")} className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2">
-          <Text className="text-slate-200 text-xs font-medium">Reports</Text>
+        <Pressable onPress={() => router.push("/reports")} style={chipStyle}>
+          <Text style={{ color: palette.subtext }} className="text-xs font-medium">
+            Reports
+          </Text>
         </Pressable>
-        <Pressable onPress={() => router.push("/profile")} className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2">
-          <Text className="text-slate-200 text-xs font-medium">Profile</Text>
+        <Pressable onPress={() => router.push("/profile")} style={chipStyle}>
+          <Text style={{ color: palette.subtext }} className="text-xs font-medium">
+            Profile
+          </Text>
+        </Pressable>
+        <Pressable onPress={() => router.push("/settings")} style={chipStyle}>
+          <Text style={{ color: palette.subtext }} className="text-xs font-medium">
+            Settings
+          </Text>
         </Pressable>
       </View>
     </View>

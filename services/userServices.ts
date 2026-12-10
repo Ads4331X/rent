@@ -45,6 +45,42 @@ export const createUserProfile = async ({
 };
 
 /* -------------------------
+   UPDATE PROFILE
+-------------------------- */
+export const updateUserProfile = async (
+  userId: string,
+  fields: {
+    username?: string;
+    email?: string;
+    phone?: string;
+    profilePic?: string;
+  },
+) => {
+  if (!userId) return { success: false, error: "userId is required" };
+
+  const update: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (fields.username !== undefined) update.username = fields.username;
+  if (fields.email !== undefined) update.email = fields.email;
+  if (fields.phone !== undefined) update.phone = fields.phone;
+  if (fields.profilePic !== undefined) update.profile_pic = fields.profilePic;
+
+  const { error } = await supabase
+    .from("users")
+    .update(update)
+    .eq("id", userId);
+  if (error) return { success: false, error: error.message };
+
+  // Also update auth metadata so Header reads the new username
+  if (fields.username !== undefined) {
+    await supabase.auth.updateUser({ data: { user_name: fields.username } });
+  }
+
+  return { success: true };
+};
+
+/* -------------------------
    GET PROFILE
 -------------------------- */
 export const getUserProfile = async (userId: string) => {
@@ -56,7 +92,7 @@ export const getUserProfile = async (userId: string) => {
     .from("users")
     .select("*")
     .eq("id", userId)
-    .single();
+    .maybeSingle();
 
   if (error) return { success: false, error: error.message };
 

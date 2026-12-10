@@ -3,8 +3,11 @@ import {
   addPayment,
   getBillItems,
   getFloorDetailWithId,
+  updateBillMonth,
   updateFloorDetails,
 } from "@/services/floorServices";
+import NepaliDatePicker from "@/components/ui/NepaliDatePicker";
+import { nepaliToJsDate, toNepaliDate } from "@/lib/nepaliCalendar";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Text } from "react-native";
@@ -34,6 +37,7 @@ export default function Page() {
   const [billItems, setBillItems] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
   const fetchBillItems = async (billId: number | null) => {
     if (!billId) {
@@ -124,6 +128,29 @@ export default function Page() {
     await fetchDetails();
   };
 
+  const handleMonthPicked = async (picked: Date) => {
+    setMonthPickerOpen(false);
+    if (!billId) {
+      setError("No bill found for this month yet");
+      return;
+    }
+
+    const pickedBs = toNepaliDate(picked);
+    const first = nepaliToJsDate(pickedBs.year, pickedBs.month, 1);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const iso = `${first.getFullYear()}-${pad(first.getMonth() + 1)}-${pad(
+      first.getDate(),
+    )}`;
+
+    const res = await updateBillMonth(billId, iso);
+    if (!res.success) {
+      setError(res.error ?? "Failed to change month");
+      return;
+    }
+    setError("");
+    await fetchDetails();
+  };
+
   return (
     <SafeAreaView
       className="flex-1"
@@ -136,6 +163,7 @@ export default function Page() {
         onChange={handleChange}
         onSave={handleSave}
         onAddPayment={handleAddPayment}
+        onChangeMonth={billId ? () => setMonthPickerOpen(true) : undefined}
         billId={billId}
         billItems={billItems}
         onBillItemsChange={() => fetchBillItems(billId)}
@@ -148,6 +176,13 @@ export default function Page() {
       {!!error && (
         <Text className="text-red-500 text-center px-4 pb-4">{error}</Text>
       )}
+      <NepaliDatePicker
+        visible={monthPickerOpen}
+        value={billMonth ?? new Date()}
+        onClose={() => setMonthPickerOpen(false)}
+        onSelect={handleMonthPicked}
+        title="Select rent month (BS)"
+      />
     </SafeAreaView>
   );
 }

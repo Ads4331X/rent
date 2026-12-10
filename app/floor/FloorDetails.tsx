@@ -42,6 +42,7 @@ type Props = {
   onChange: (key: string, value: string) => void;
   onSave?: () => void;
   onAddPayment?: (amount: number) => void;
+  onChangeMonth?: () => void;
   billId?: number | null;
   billItems?: { id: number; name: string; quantity: number; rate: number }[];
   onBillItemsChange?: () => void;
@@ -70,6 +71,7 @@ export default function FloorDetails({
   onChange,
   onSave,
   onAddPayment,
+  onChangeMonth,
   billId,
   billItems = [],
   onBillItemsChange,
@@ -127,6 +129,11 @@ export default function FloorDetails({
     setPaymentAmount("");
   };
 
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)");
+  };
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
@@ -141,7 +148,7 @@ export default function FloorDetails({
         }}
         showsVerticalScrollIndicator={false}
       >
-        <Pressable onPress={() => router.push("/")}>
+        <Pressable onPress={goBack} hitSlop={12} className="self-start">
           <AntDesign name="arrow-left" size={24} color="white" />
         </Pressable>
 
@@ -163,9 +170,23 @@ export default function FloorDetails({
                 Floor ID: {floorId}
               </Text>
 
-              <Text className="text-slate-400 text-xs mt-0.5">
-                {month ? formatNepaliMonthYear(month) : "No bill for this month"}
-              </Text>
+              {onChangeMonth ? (
+                <Pressable
+                  onPress={onChangeMonth}
+                  hitSlop={8}
+                  className="flex-row items-center gap-1 mt-1 self-start"
+                >
+                  <AntDesign name="calendar" size={12} color="#f43f5e" />
+                  <Text className="text-rose-400 text-xs font-semibold">
+                    {month ? formatNepaliMonthYear(month) : "No bill for this month"}
+                  </Text>
+                  <AntDesign name="edit" size={12} color="#f43f5e" />
+                </Pressable>
+              ) : (
+                <Text className="text-slate-400 text-xs mt-0.5">
+                  {month ? formatNepaliMonthYear(month) : "No bill for this month"}
+                </Text>
+              )}
               {!!form.tenantName && <Text className="text-slate-300 text-xs mt-1">Tenant: {String(form.tenantName)}</Text>}
             </View>
 

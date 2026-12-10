@@ -1,6 +1,7 @@
 import Header from "@/components/layout/Header";
 import { Colors } from "@/constants/theme";
-import { useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
 import AddNewFloorBtn from "./AddNewFloorBtn";
 import FloorOverview from "./FloorsOverview";
@@ -9,6 +10,12 @@ import PropertyFloors from "./PropertyFloors";
 
 export default function Floors() {
   const [refresh, setRefresh] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      setRefresh((r) => r + 1);
+    }, []),
+  );
 
   return (
     <SafeAreaView

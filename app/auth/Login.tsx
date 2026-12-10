@@ -79,7 +79,10 @@ export default function Login() {
             <Text className="text-red-500">{passwordError}</Text>
           )}
 
-          <Pressable className="self-end">
+          <Pressable
+            className="self-end"
+            onPress={() => router.push("/auth/ForgotPassword")}
+          >
             <Text className="text-sm font-medium text-rose-400">
               Forgot Password?
             </Text>

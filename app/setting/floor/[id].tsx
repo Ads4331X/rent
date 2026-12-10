@@ -2,8 +2,10 @@ import { Colors } from "@/constants/theme";
 import {
   deleteFloor,
   getFloorDefaults,
+  getFloorDetailWithId,
   updateFloorDefaults,
 } from "@/services/floorServices";
+import { scheduleMonthlyRentReminder } from "@/services/notificationServices";
 import AntDesign from "@expo/vector-icons/AntDesign";
 import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
@@ -44,6 +46,8 @@ export default function FloorSettingPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [reminderDay, setReminderDay] = useState("1");
+  const [reminderMsg, setReminderMsg] = useState("");
 
   const loadDefaults = async () => {
     setLoading(true);
@@ -100,6 +104,14 @@ export default function FloorSettingPage() {
     }
   };
 
+  const handleSetReminder = async () => {
+    const day = Math.max(1, Math.min(31, Number(reminderDay) || 1));
+    const detail = await getFloorDetailWithId(floorId);
+    const floorName = detail.success ? (detail.data?.name ?? "Floor") : "Floor";
+    const id = await scheduleMonthlyRentReminder(floorName, day);
+    setReminderMsg(`Reminder set for day ${day} (id: ${id})`);
+  };
+
   const inputClass =
     "bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white mt-1";
 
@@ -114,7 +126,14 @@ export default function FloorSettingPage() {
         showsVerticalScrollIndicator={false}
       >
         <View className="px-4 pt-14 pb-6">
-          <Pressable onPress={() => router.back()}>
+          <Pressable
+            hitSlop={12}
+            onPress={() => {
+              if (router.canGoBack()) router.back();
+              else router.replace("/(tabs)");
+            }}
+            className="self-start"
+          >
             <AntDesign name="arrow-left" size={24} color="white" />
           </Pressable>
 
@@ -175,6 +194,35 @@ export default function FloorSettingPage() {
 
               {!!success && (
                 <Text className="text-emerald-400 text-sm mt-3">{success}</Text>
+              )}
+            </View>
+
+            {/* Rent reminder */}
+            <View className="rounded-3xl bg-slate-800 border border-slate-700 p-4">
+              <Text className="text-white text-[15px] font-semibold mb-1">
+                Rent Reminder
+              </Text>
+              <Text className="text-slate-400 text-xs mb-4">
+                Schedule a monthly reminder for this floor.
+              </Text>
+              <TextInput
+                value={reminderDay}
+                onChangeText={setReminderDay}
+                keyboardType="numeric"
+                placeholder="Day of month"
+                placeholderTextColor="#475569"
+                className={inputClass}
+              />
+              <Pressable
+                onPress={handleSetReminder}
+                className="mt-2 bg-rose-600 active:bg-rose-700 rounded-xl py-4 items-center justify-center"
+              >
+                <Text className="text-white font-bold">Set Reminder</Text>
+              </Pressable>
+              {!!reminderMsg && (
+                <Text className="text-emerald-400 text-sm mt-3">
+                  {reminderMsg}
+                </Text>
               )}
             </View>
 

@@ -1,4 +1,3 @@
-import { Colors } from "@/constants/theme";
 import { getDashboardSummary } from "@/services/floorServices";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
@@ -7,6 +6,7 @@ type Summary = {
   totalFloors: number;
   totalEarned: number;
   totalPending: number;
+  totalOverdue: number;
 };
 
 export default function FloorOverview({ refresh }: { refresh?: number }) {
@@ -14,6 +14,7 @@ export default function FloorOverview({ refresh }: { refresh?: number }) {
     totalFloors: 0,
     totalEarned: 0,
     totalPending: 0,
+    totalOverdue: 0,
   });
 
   useEffect(() => {
@@ -26,43 +27,46 @@ export default function FloorOverview({ refresh }: { refresh?: number }) {
   }, [refresh]);
 
   return (
-    <View className="bg-red-600 py-4 my-4 rounded-lg w-[95%] self-center">
-      <View className="mx-5 gap-3">
-        <Text className="text-white/80 text-xs font-medium uppercase tracking-wide">
-          Monthly Overview
-        </Text>
+    <View className="mx-4 my-4 rounded-2xl bg-slate-800 border border-slate-700 p-4">
+      <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wide mb-3">
+        This Month
+      </Text>
 
-        <View>
-          <Text className="text-white/60 text-xs">Total Earned</Text>
+      <View className="flex-row gap-3">
+        <View className="flex-1 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 p-3">
+          <Text className="text-emerald-400/70 text-xs">Earned</Text>
           <Text
-            className="text-2xl font-bold text-white"
-            style={{ color: Colors.text }}
+            className="text-emerald-400 font-bold text-lg mt-0.5"
+            numberOfLines={1}
           >
-            NRP {summary.totalEarned.toLocaleString()}
+            NRS {summary.totalEarned.toLocaleString()}
           </Text>
         </View>
-
-        <View className="flex-row justify-between">
+        <View className="flex-1 rounded-2xl bg-amber-500/10 border border-amber-500/20 p-3">
+          <Text className="text-amber-400/70 text-xs">Due</Text>
           <Text
-            className="font-extralight text-white/60"
-            style={{ color: Colors.text }}
+            className="text-amber-400 font-bold text-lg mt-0.5"
+            numberOfLines={1}
           >
-            Total Pending
-          </Text>
-          <Text className="font-bold text-white" style={{ color: Colors.text }}>
-            NRP {Math.max(summary.totalPending, 0).toLocaleString()}
+            NRS {summary.totalPending.toLocaleString()}
           </Text>
         </View>
+      </View>
 
-        <View className="flex-row justify-between">
+      <View className="flex-row gap-3 mt-3">
+        <View className="flex-1 rounded-2xl bg-rose-500/10 border border-rose-500/20 p-3">
+          <Text className="text-rose-400/70 text-xs">Overdue</Text>
           <Text
-            className="font-extralight text-white/60"
-            style={{ color: Colors.text }}
+            className="text-rose-400 font-bold text-lg mt-0.5"
+            numberOfLines={1}
           >
-            Total Floors
+            NRS {summary.totalOverdue.toLocaleString()}
           </Text>
-          <Text className="font-bold text-white" style={{ color: Colors.text }}>
-            {summary.totalFloors || 0}
+        </View>
+        <View className="flex-1 rounded-2xl bg-slate-900 border border-slate-700 p-3">
+          <Text className="text-slate-500 text-xs">Floors</Text>
+          <Text className="text-white font-bold text-lg mt-0.5">
+            {summary.totalFloors}
           </Text>
         </View>
       </View>

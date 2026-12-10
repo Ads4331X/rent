@@ -96,7 +96,11 @@ export default function FloorCard({ floor, onAction }: Props) {
                 {floor.status}
               </Text>
             </View>
-            <Pressable onPress={() => setMenuVisible(true)} hitSlop={8}>
+            <Pressable
+              onPress={() => setMenuVisible(true)}
+              hitSlop={14}
+              className="p-1.5 -mr-1.5"
+            >
               <Entypo name="dots-three-horizontal" size={20} color="#475569" />
             </Pressable>
           </View>
@@ -148,9 +152,10 @@ export default function FloorCard({ floor, onAction }: Props) {
         {floor.remaining > 0 && (
           <Pressable
             onPress={() => onAction?.("collect", floor.id)}
-            className="mt-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl py-2 items-center flex-row justify-center gap-1.5"
+            hitSlop={6}
+            className="mt-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl py-3 items-center flex-row justify-center gap-1.5 active:bg-emerald-500/20"
           >
-            <Feather name="plus-circle" size={15} color="#22c55e" />
+            <Feather name="plus-circle" size={16} color="#22c55e" />
             <Text className="text-emerald-400 text-sm font-semibold">
               Collect Rent
             </Text>

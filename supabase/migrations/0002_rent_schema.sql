@@ -14,6 +14,9 @@ create table if not exists public.users (
   updated_at timestamptz not null default now()
 );
 
+alter table public.users add column if not exists phone text;
+alter table public.users add column if not exists profile_pic text;
+
 alter table public.users enable row level security;
 do $$ begin
   create policy "Users manage own profile" on public.users

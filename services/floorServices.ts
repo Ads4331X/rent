@@ -1,5 +1,15 @@
-import { formatNepaliMonthYear } from "@/lib/nepaliCalendar";
+import {
+  currentNepaliMonthKey,
+  currentNepaliMonthOrdinal,
+  formatNepaliMonthYear,
+  nepaliMonthKeyOf,
+  nepaliMonthOrdinal,
+  nepaliToJsDate,
+  toNepaliDate,
+} from "@/lib/nepaliCalendar";
+import { planAllocation } from "@/lib/rentAllocation";
 import { supabase } from "@/lib/supabase";
+import { getDefaultRates } from "./settingsServices";
 
 type FloorDefaults = {
   rent: number;
@@ -11,18 +21,108 @@ type FloorDefaults = {
 /* -------------------------
    AUTO-RENT ADDER HELPERS
 -------------------------- */
-// Current month key in "YYYY-MM" form (used to identify "this month").
-const monthKeyOf = (dateStr?: string | null): string =>
-  dateStr ? String(dateStr).slice(0, 7) : "";
-
-const currentMonthStartISO = (): string => {
-  const now = new Date();
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1)).toISOString();
+/** Start date (YYYY-MM-DD) of the current Nepali month. */
+const currentNepaliMonthStartISO = (): string => {
+  const bs = toNepaliDate(new Date());
+  const d = nepaliToJsDate(bs.year, bs.month, 1);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-export const currentYearMonth = (): string => {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+const billScore = (bill: any): number => {
+  const itemsTotal = (bill?.bill_items ?? []).reduce(
+    (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
+    0,
+  );
+  const total = Number(bill?.total_billed ?? itemsTotal) || itemsTotal;
+  return (bill?.bill_items?.length ?? 0) * 100000 + total;
+};
+
+/**
+ * Keeps a single bill per Nepali month (duplicates are possible when a bill
+ * was moved between months). The richest bill — most items / highest total —
+ * wins, so an empty/duplicate stub never hides the real bill.
+ */
+const dedupeBillsByMonth = <T extends { month?: string | null }>(
+  bills: T[],
+): T[] => {
+  const byMonth = new Map<string, T>();
+  for (const bill of bills ?? []) {
+    const key = nepaliMonthKeyOf(bill.month);
+    const prev = byMonth.get(key);
+    if (!prev) {
+      byMonth.set(key, bill);
+      continue;
+    }
+    if (billScore(bill as any) > billScore(prev as any)) {
+      byMonth.set(key, bill);
+    }
+  }
+  return Array.from(byMonth.values()).sort((a, b) =>
+    String((b as any).month).localeCompare(String((a as any).month)),
+  );
+};
+
+export type MonthlyBillValues = {
+  rent: number;
+  water: number;
+  garbage: number;
+  electricityRate: number;
+};
+
+/**
+ * Creates a pending bill for a floor together with its standard bill items.
+ * The rates are snapshotted onto the items, so later changes to floor/global
+ * defaults never rewrite an existing bill.
+ */
+const insertMonthlyBill = async (
+  floorId: number,
+  values: MonthlyBillValues,
+  monthISO?: string,
+): Promise<{ success: boolean; billId?: number; error?: string }> => {
+  const rent = Number(values.rent) || 0;
+  const water = Number(values.water) || 0;
+  const garbage = Number(values.garbage) || 0;
+  const electricityRate = Number(values.electricityRate) || 0;
+
+  // Electricity is a per-unit rate; the number of units is unknown until the
+  // month's meter readings are entered. So the first bill starts with 0 units
+  // (rate is still snapshotted for later) and only fixed monthly charges are
+  // billed up front.
+  const { data: bill, error } = await supabase
+    .from("bills")
+    .insert({
+      floor_id: floorId,
+      month: monthISO ?? currentNepaliMonthStartISO(),
+      status: "pending",
+      total_billed: rent + water + garbage,
+    })
+    .select("id")
+    .single();
+
+  if (error) return { success: false, error: error.message };
+
+  const items = [
+    { bill_id: bill.id, name: "Rent", quantity: 1, rate: rent },
+    { bill_id: bill.id, name: "Water", quantity: 1, rate: water },
+    { bill_id: bill.id, name: "Garbage", quantity: 1, rate: garbage },
+    {
+      bill_id: bill.id,
+      name: "Electricity Units",
+      quantity: 0,
+      rate: electricityRate,
+    },
+  ];
+
+  const { error: itemsError } = await supabase
+    .from("bill_items")
+    .insert(items);
+
+  if (itemsError) {
+    return { success: false, error: itemsError.message, billId: bill.id };
+  }
+
+  return { success: true, billId: bill.id };
 };
 
 /**
@@ -37,7 +137,7 @@ export const ensureCurrentBills = async () => {
   } = await supabase.auth.getSession();
   if (!session) return { success: false, error: "Not logged in" };
 
-  const current = currentYearMonth();
+  const current = currentNepaliMonthKey();
 
   // Fetch all floors (with their defaults and existing bills) for this owner.
   const { data: floors, error } = await supabase
@@ -47,67 +147,36 @@ export const ensureCurrentBills = async () => {
 
   if (error) return { success: false, error: error.message };
 
+  // Global defaults from Settings → Fixed Rates, used when a floor has no
+  // explicit default of its own.
+  const globalRates = await getDefaultRates();
+
   const created = [];
   for (const floor of floors ?? []) {
-    // Does this floor already have a bill for the current month?
+    // Does this floor already have a bill for the current Nepali month?
     const hasThisMonthBill = (floor.bills ?? []).some(
-      (b: any) => monthKeyOf(b.month) === current,
+      (b: any) => nepaliMonthKeyOf(b.month) === current,
     );
     if (hasThisMonthBill) continue;
 
     const defaults = floor.floor_defaults?.[0] ?? {};
 
-    // Create the month's bill
-    const { data: bill, error: billError } = await supabase
-      .from("bills")
-      .insert({
-        floor_id: floor.id,
-        month: currentMonthStartISO(),
-        status: "pending",
-        total_billed:
-          Number(defaults.rent ?? 0) +
-          Number(defaults.water ?? 0) +
-          Number(defaults.garbage ?? 0) +
-          Number(defaults.electricity_rate ?? 0) * 1,
-      })
-      .select("id")
-      .single();
+    const rent = Number(defaults.rent ?? 0) || (globalRates.Rent ?? 0);
+    const water = Number(defaults.water ?? 0) || (globalRates.Water ?? 0);
+    const garbage = Number(defaults.garbage ?? 0) || (globalRates.Garbage ?? 0);
+    const electricityRate =
+      Number(defaults.electricity_rate ?? 0) || (globalRates.Electricity ?? 0);
 
-    if (billError) continue;
+    const billRes = await insertMonthlyBill(floor.id, {
+      rent,
+      water,
+      garbage,
+      electricityRate,
+    });
 
-    // Attach the standard bill_items
-    const items = [
-      {
-        bill_id: bill.id,
-        name: "Rent",
-        quantity: 1,
-        rate: Number(defaults.rent ?? 0),
-      },
-      {
-        bill_id: bill.id,
-        name: "Water",
-        quantity: 1,
-        rate: Number(defaults.water ?? 0),
-      },
-      {
-        bill_id: bill.id,
-        name: "Garbage",
-        quantity: 1,
-        rate: Number(defaults.garbage ?? 0),
-      },
-      {
-        bill_id: bill.id,
-        name: "Electricity Units",
-        quantity: 1,
-        rate: Number(defaults.electricity_rate ?? 0),
-      },
-    ];
-
-    const { error: itemsError } = await supabase
-      .from("bill_items")
-      .insert(items);
-
-    if (!itemsError) created.push({ floorId: floor.id, billId: bill.id });
+    if (billRes.success && billRes.billId) {
+      created.push({ floorId: floor.id, billId: billRes.billId });
+    }
   }
 
   return { success: true, created };
@@ -153,7 +222,15 @@ export const createFloor = async (name: string, defaults: FloorDefaults) => {
     return { success: false, error: defaultsError.message };
   }
 
-  return { success: true, error: "" };
+  // 3. Create this month's pending bill immediately so the floor shows its
+  //    rent/pending amount right away (not only after a later refresh).
+  const billRes = await insertMonthlyBill(floor.id, defaults);
+
+  return {
+    success: true,
+    error: "",
+    billId: billRes.success ? billRes.billId : undefined,
+  };
 };
 
 export const getFloorWithBills = async () => {
@@ -164,34 +241,50 @@ export const getFloorWithBills = async () => {
 
   const { data, error } = await supabase
     .from("floors")
-    .select(`*, bills (*, bill_items (*), payments (*))`)
+    .select(`*, tenant_name, bills (*, bill_items (*), payments (*))`)
     .eq("owner_id", session.user.id)
     .order("created_at", { ascending: true });
 
   if (error) return { success: false, error: error.message, data: [] };
 
   const transformed = data.map((floor) => {
-    // Pick the CURRENT month's bill (most recent), not the oldest one.
-    const bills = [...(floor.bills ?? [])].sort((a: any, b: any) =>
-      String(b.month).localeCompare(String(a.month)),
-    );
-    const bill = bills[0] ?? null;
-    const totalBilled = (bill?.bill_items ?? []).reduce(
-      (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
-      0,
-    );
-    const totalPaid =
-      bill?.payments.reduce(
+    // Dedupe by Nepali month, then aggregate ALL months so the dashboard
+    // shows the true pending amount across every unpaid month.
+    const bills = dedupeBillsByMonth((floor.bills ?? []) as any[]);
+
+    let totalBilled = 0;
+    let totalPaid = 0;
+    let allPaid = bills.length > 0;
+
+    for (const b of bills) {
+      const billed = (b.bill_items ?? []).reduce(
+        (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
+        0,
+      );
+      const paid = (b.payments ?? []).reduce(
         (s: number, p: any) => s + Number(p.amount_paid),
         0,
-      ) ?? 0;
+      );
+      totalBilled += billed;
+      totalPaid += paid;
+      if (paid < billed) allPaid = false;
+    }
 
-    const tenantName = bill?.tenant_name ?? floor.tenant_name ?? "";
+    const latest = bills[0] ?? null;
+    const status = !bills.length
+      ? "no bill"
+      : allPaid
+        ? "paid"
+        : totalPaid > 0
+          ? "partial"
+          : "pending";
+    const tenantName = latest?.tenant_name ?? floor.tenant_name ?? "";
+
     return {
       id: floor.id,
       name: floor.name,
       tenantName,
-      status: bill?.status ?? "no bill",
+      status,
       totalBilled,
       totalPaid,
       remaining: totalBilled - totalPaid,
@@ -209,18 +302,18 @@ export const getAllFloors = async () => {
 
   const { data, error } = await supabase
     .from("floors")
-    .select(`id, name, bills (id, month, status)`)
+    .select(`id, name, bills (id, month, status, total_billed)`)
     .eq("owner_id", session.user.id)
     .order("created_at", { ascending: true });
 
   if (error) return { success: false, error: error.message, data: [] };
 
-  const current = currentYearMonth();
+  const current = currentNepaliMonthKey();
   const transformed = (data ?? []).map((floor: any) => {
-    const bills = [...(floor.bills ?? [])].sort((a: any, b: any) =>
-      String(b.month).localeCompare(String(a.month)),
+    const bills = dedupeBillsByMonth((floor.bills ?? []) as any[]);
+    const currentBill = bills.find(
+      (b: any) => nepaliMonthKeyOf(b.month) === current,
     );
-    const currentBill = bills.find((b: any) => monthKeyOf(b.month) === current);
     return {
       id: floor.id,
       name: floor.name,
@@ -249,6 +342,20 @@ export const getFloorDefaults = async (floorId: any) => {
     .maybeSingle();
 
   if (error) return { success: false, error: error.message, data: null };
+
+  if (!data) {
+    // No floor-specific defaults yet — prefill from Settings → Fixed Rates.
+    const g = await getDefaultRates();
+    return {
+      success: true,
+      data: {
+        rent: g.Rent ?? 0,
+        water: g.Water ?? 0,
+        garbage: g.Garbage ?? 0,
+        electricityRate: g.Electricity ?? 0,
+      },
+    };
+  }
 
   return {
     success: true,
@@ -294,11 +401,7 @@ export const getFloorDetailWithId = async (floorID: any) => {
 
   if (error) return { success: false, error: error.message, data: null };
 
-  const bills = data.bills?.length
-    ? [...data.bills].sort((a: any, b: any) =>
-        String(b.month).localeCompare(String(a.month)),
-      )
-    : [];
+  const bills = dedupeBillsByMonth((data.bills ?? []) as any[]);
   const bill = bills[0] ?? null;
 
   const totalBilled =
@@ -475,13 +578,14 @@ export const getOverdueTotal = async () => {
 
   if (error) return { success: false, error: error.message, data: 0 };
 
-  const currentStart = currentMonthStartISO();
+  const currentStart = currentNepaliMonthStartISO();
   let overdue = 0;
 
   for (const floor of data ?? []) {
-    for (const b of (floor.bills ?? []) as any[]) {
+    const bills = dedupeBillsByMonth((floor.bills ?? []) as any[]);
+    for (const b of bills) {
       // Skip the current month and any future bills.
-      if (String(b.month).localeCompare(currentStart) >= 0) continue;
+      if (String(b.month).slice(0, 10).localeCompare(currentStart) >= 0) continue;
       const billed = (b.bill_items ?? []).reduce(
         (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
         0,
@@ -548,11 +652,11 @@ export const getRentStatusReport = async () => {
 
   if (error) return { success: false, error: error.message, data: [] };
 
-  const current = currentYearMonth();
+  const current = currentNepaliMonthKey();
 
   const rows: RentStatusRow[] = (data ?? []).map((floor) => {
-    const bills = [...(floor.bills ?? [])].sort((a: any, b: any) =>
-      String(a.month).localeCompare(String(b.month)),
+    const bills = dedupeBillsByMonth((floor.bills ?? []) as any[]).sort(
+      (a: any, b: any) => String(a.month).localeCompare(String(b.month)),
     );
 
     let paidUpTo: string | null = null;
@@ -568,7 +672,7 @@ export const getRentStatusReport = async () => {
         (s: number, p: any) => s + Number(p.amount_paid),
         0,
       );
-      const monthKey = monthKeyOf(b.month);
+      const monthKey = nepaliMonthKeyOf(b.month);
 
       if (billed > 0 && paid >= billed) paidUpTo = b.month;
       if (monthKey === current) {
@@ -598,37 +702,53 @@ export const getFloorsForPayment = async () => {
   const { data, error } = await supabase
     .from("floors")
     .select(
-      `id, name, bills (id, month, status, payments (amount_paid), bill_items (rate, quantity))`,
+      `id, name, bills (id, month, status, total_billed, prev_reading, curr_reading, payments (amount_paid), bill_items (rate, quantity))`,
     )
     .eq("owner_id", session.user.id);
 
   if (error) return { success: false, error: error.message, data: [] };
 
-  const transformed = (data ?? []).map((floor) => {
-    const bills = [...(floor.bills ?? [])].sort((a: any, b: any) =>
-      String(b.month).localeCompare(String(a.month)),
-    );
-    const bill = bills[0] ?? null;
-    const totalBilled = (bill?.bill_items ?? []).reduce(
-      (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
-      0,
-    );
-    const totalPaid = (bill?.payments ?? []).reduce(
-      (s: number, p: any) => s + Number(p.amount_paid),
-      0,
-    );
+  // One entry per bill (deduped per Nepali month) so a tenant with multiple
+  // pending months shows each month separately (e.g. Kartik + Mangsir).
+  const current = currentNepaliMonthKey();
+  const transformed: any[] = [];
+  for (const floor of data ?? []) {
+    const bills = dedupeBillsByMonth((floor.bills ?? []) as any[]);
+    for (const bill of bills) {
+      const totalBilled = (bill.bill_items ?? []).reduce(
+        (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
+        0,
+      );
+      const totalPaid = (bill.payments ?? []).reduce(
+        (s: number, p: any) => s + Number(p.amount_paid),
+        0,
+      );
+      const remaining = totalBilled - totalPaid;
 
-    return {
-      floorId: floor.id,
-      name: floor.name,
-      billId: bill?.id ?? null,
-      month: bill?.month ?? null,
-      status: bill?.status ?? "no bill",
-      totalBilled,
-      totalPaid,
-      remaining: totalBilled - totalPaid,
-    };
-  });
+      // Show pending/partial bills plus the current month (even if settled);
+      // hide older fully-paid months to keep the list focused.
+      if (remaining <= 0 && nepaliMonthKeyOf(bill.month) !== current) continue;
+
+      transformed.push({
+        floorId: floor.id,
+        name: floor.name,
+        billId: bill.id,
+        month: bill.month,
+        status: bill.status ?? "pending",
+        prevReading: Number(bill.prev_reading ?? 0),
+        currReading: Number(bill.curr_reading ?? 0),
+        totalBilled,
+        totalPaid,
+        remaining,
+      });
+    }
+  }
+
+  transformed.sort(
+    (a, b) =>
+      a.name.localeCompare(b.name) ||
+      String(b.month).localeCompare(String(a.month)),
+  );
 
   return { success: true, data: transformed };
 };
@@ -681,10 +801,49 @@ export const getBillItems = async (billId: number) => {
     .from("bill_items")
     .select("*")
     .eq("bill_id", billId)
-    .order("created_at", { ascending: true });
+    .order("id", { ascending: true });
 
   if (error) return { success: false, error: error.message, data: [] };
   return { success: true, data: data ?? [] };
+};
+
+export const updateBillMonth = async (billId: number, monthISO: string) => {
+  if (!billId) return { success: false, error: "No bill found" };
+
+  // Prevent duplicate bills for the same floor + Nepali month.
+  const { data: current } = await supabase
+    .from("bills")
+    .select("floor_id")
+    .eq("id", billId)
+    .maybeSingle();
+
+  if (current?.floor_id) {
+    const { data: siblings } = await supabase
+      .from("bills")
+      .select("id, month")
+      .eq("floor_id", current.floor_id);
+
+    const targetKey = nepaliMonthKeyOf(monthISO);
+    const duplicate = (siblings ?? []).find(
+      (b: any) => b.id !== billId && nepaliMonthKeyOf(b.month) === targetKey,
+    );
+    if (duplicate) {
+      return {
+        success: false,
+        error: "A bill for that month already exists for this floor.",
+      };
+    }
+  }
+
+  const { data, error } = await supabase
+    .from("bills")
+    .update({ month: monthISO })
+    .eq("id", billId)
+    .select("id, month")
+    .single();
+
+  if (error) return { success: false, error: error.message };
+  return { success: true, data };
 };
 
 export const addCustomBillItem = async (
@@ -788,4 +947,306 @@ export const generateReceipt = async (paymentId: number) => {
   if (error) return { success: false, error: error.message, data: null };
 
   return { success: true, data };
+};
+
+/* -------------------------
+   RENT COLLECTION (advance-aware)
+-------------------------- */
+
+export type PaymentBill = {
+  billId: number;
+  month: string | null;
+  status: string;
+  totalBilled: number;
+  totalPaid: number;
+  remaining: number;
+  rentRate: number;
+  water: number;
+  garbage: number;
+  electricity: number;
+  prevReading: number;
+  currReading: number;
+};
+
+export type FloorPaymentSummary = {
+  floorId: number;
+  name: string;
+  currentMonth: string | null;
+  monthlyTotal: number;
+  outstanding: number;
+  advancePaid: number;
+  bills: PaymentBill[];
+  defaults: MonthlyBillValues;
+};
+
+/**
+ * Everything needed to collect rent for one floor: its bills (deduped per
+ * Nepali month), the current monthly amount, total outstanding and how much
+ * has already been paid in advance for future months.
+ */
+export const getFloorPaymentSummary = async (floorId: number) => {
+  const { data, error } = await supabase
+    .from("floors")
+    .select(
+      `id, name, floor_defaults (*), bills (id, month, status, total_billed, prev_reading, curr_reading, bill_items (rate, quantity), payments (amount_paid))`,
+    )
+    .eq("id", floorId)
+    .single();
+
+  if (error) return { success: false, error: error.message, data: null };
+
+  const floor: any = data;
+  const defaultsRow = floor.floor_defaults?.[0] ?? {};
+  let defaults: MonthlyBillValues = {
+    rent: Number(defaultsRow.rent ?? 0),
+    water: Number(defaultsRow.water ?? 0),
+    garbage: Number(defaultsRow.garbage ?? 0),
+    electricityRate: Number(defaultsRow.electricity_rate ?? 0),
+  };
+
+  if (
+    !defaults.rent &&
+    !defaults.water &&
+    !defaults.garbage &&
+    !defaults.electricityRate
+  ) {
+    const global = await getDefaultRates();
+    defaults = {
+      rent: global.Rent ?? 0,
+      water: global.Water ?? 0,
+      garbage: global.Garbage ?? 0,
+      electricityRate: global.Electricity ?? 0,
+    };
+  }
+
+  const bills: PaymentBill[] = dedupeBillsByMonth(
+    (floor.bills ?? []) as any[],
+  )
+    .map((b: any) => {
+      const items: any[] = b.bill_items ?? [];
+      const amountOf = (name: string) => {
+        const it = items.find(
+          (i) => String(i.name).toLowerCase() === name.toLowerCase(),
+        );
+        return it ? Number(it.rate) * Number(it.quantity) : 0;
+      };
+      const itemsTotal = items.reduce(
+        (s, i) => s + Number(i.rate) * Number(i.quantity),
+        0,
+      );
+      const totalBilled = Number(b.total_billed ?? itemsTotal) || itemsTotal;
+      const totalPaid = (b.payments ?? []).reduce(
+        (s: number, p: any) => s + Number(p.amount_paid),
+        0,
+      );
+      return {
+        billId: b.id,
+        month: b.month,
+        status: b.status ?? "pending",
+        totalBilled,
+        totalPaid,
+        remaining: Math.max(totalBilled - totalPaid, 0),
+        rentRate: amountOf("Rent"),
+        water: amountOf("Water"),
+        garbage: amountOf("Garbage"),
+        electricity: amountOf("Electricity Units"),
+        prevReading: Number(b.prev_reading ?? 0),
+        currReading: Number(b.curr_reading ?? 0),
+      } as PaymentBill;
+    })
+    .sort(
+      (a, b) =>
+        (nepaliMonthOrdinal(a.month) || 0) -
+        (nepaliMonthOrdinal(b.month) || 0),
+    );
+
+  const currentOrdinal = currentNepaliMonthOrdinal();
+  const currentBill = bills.find(
+    (b) => nepaliMonthOrdinal(b.month) === currentOrdinal,
+  );
+  const latest = bills[bills.length - 1];
+  const monthlyTotal =
+    currentBill?.totalBilled ||
+    latest?.totalBilled ||
+    defaults.rent + defaults.water + defaults.garbage;
+
+  const outstanding = bills.reduce(
+    (s, b) => s + Math.max(b.remaining, 0),
+    0,
+  );
+  const advancePaid = bills
+    .filter((b) => nepaliMonthOrdinal(b.month) > currentOrdinal)
+    .reduce((s, b) => s + b.totalPaid, 0);
+
+  const summary: FloorPaymentSummary = {
+    floorId: floor.id,
+    name: floor.name,
+    currentMonth: currentBill?.month ?? null,
+    monthlyTotal,
+    outstanding,
+    advancePaid,
+    bills,
+    defaults,
+  };
+
+  return { success: true, error: "", data: summary };
+};
+
+const getOrCreateBillForMonth = async (
+  floorId: number,
+  monthISO: string,
+  values: MonthlyBillValues,
+) => {
+  const target = nepaliMonthKeyOf(monthISO);
+  const { data: existing } = await supabase
+    .from("bills")
+    .select("id, month")
+    .eq("floor_id", floorId);
+
+  const match = (existing ?? []).find(
+    (b: any) => nepaliMonthKeyOf(b.month) === target,
+  );
+  if (match) {
+    return { success: true, billId: match.id as number, created: false, error: "" };
+  }
+
+  const res = await insertMonthlyBill(floorId, values, monthISO);
+  return { ...res, created: res.success };
+};
+
+/**
+ * Records a rent payment and automatically allocates it:
+ *   - oldest unpaid months first,
+ *   - then upcoming months (bills are created on demand),
+ *   - a partially covered future month keeps the rest as advance credit.
+ *
+ * The sum of all allocations always equals the amount received.
+ */
+export const collectRent = async (
+  floorId: number,
+  amount: number,
+  method?: string,
+) => {
+  const received = Math.round(Number(amount) || 0);
+  if (!received || received <= 0) {
+    return { success: false, error: "Enter a valid amount", data: null };
+  }
+
+  const summaryRes = await getFloorPaymentSummary(floorId);
+  if (!summaryRes.success || !summaryRes.data) {
+    return {
+      success: false,
+      error: summaryRes.error ?? "Floor not found",
+      data: null,
+    };
+  }
+  const summary = summaryRes.data;
+
+  // Future bills are generated from the floor defaults (rent + water +
+  // garbage), so allocate against that so the preview and the created bill
+  // totals agree.
+  const futureMonthly =
+    summary.defaults.rent + summary.defaults.water + summary.defaults.garbage;
+
+  const plan = planAllocation(
+    summary.bills.map((b) => ({
+      billId: b.billId,
+      month: b.month,
+      totalBilled: b.totalBilled,
+      totalPaid: b.totalPaid,
+    })),
+    received,
+    {
+      monthlyTotal:
+        futureMonthly > 0 ? futureMonthly : summary.monthlyTotal,
+    },
+  );
+
+  if (plan.unallocated > 0) {
+    return {
+      success: false,
+      error: `NRS ${plan.unallocated.toLocaleString()} could not be allocated because no monthly rent is configured.`,
+      data: null,
+    };
+  }
+
+  const paidOn = new Date().toISOString().slice(0, 10);
+  const recorded: any[] = [];
+
+  for (const line of plan.allocations) {
+    let billId = line.billId;
+    if (!billId) {
+      const created = await getOrCreateBillForMonth(
+        floorId,
+        line.month,
+        summary.defaults,
+      );
+      if (!created.success || !created.billId) {
+        return {
+          success: false,
+          error: created.error ?? "Failed to create future bill",
+          data: { allocations: recorded },
+        };
+      }
+      billId = created.billId;
+    }
+
+    const note = `Rent · ${formatNepaliMonthYear(line.month)}`;
+    let inserted: any = await supabase
+      .from("payments")
+      .insert({
+        bill_id: billId,
+        amount_paid: line.applied,
+        method: method ?? null,
+        paid_on: paidOn,
+        note,
+      })
+      .select("id")
+      .single();
+
+    if (inserted.error && /paid_on/.test(inserted.error.message)) {
+      inserted = await supabase
+        .from("payments")
+        .insert({
+          bill_id: billId,
+          amount_paid: line.applied,
+          method: method ?? null,
+          note,
+        })
+        .select("id")
+        .single();
+    }
+
+    if (inserted.error) {
+      return {
+        success: false,
+        error: inserted.error.message,
+        data: { allocations: recorded },
+      };
+    }
+
+    const newPaid = line.totalPaidBefore + line.applied;
+    const status = newPaid >= line.totalBilled ? "paid" : "partial";
+    await supabase.from("bills").update({ status }).eq("id", billId);
+
+    recorded.push({
+      ...line,
+      billId,
+      paymentId: inserted.data?.id ?? null,
+      statusAfter: status,
+    });
+  }
+
+  return {
+    success: true,
+    error: "",
+    data: {
+      floorId: summary.floorId,
+      name: summary.name,
+      total: received,
+      monthlyTotal: summary.monthlyTotal,
+      monthsCovered: plan.monthsCovered,
+      allocations: recorded,
+    },
+  };
 };
