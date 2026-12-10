@@ -1,5 +1,6 @@
 import { Colors } from "@/constants/theme";
 import Entypo from "@expo/vector-icons/Entypo";
+import Feather from "@expo/vector-icons/Feather";
 import { useState } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
 import FloorCardMenu from "./FloorCardMenu";
@@ -71,13 +72,16 @@ export default function FloorCard({ floor, onAction }: Props) {
                 {floor.name[0].toUpperCase()}
               </Text>
             </View>
-            <Text
-              style={{ color: Colors.text }}
-              className="text-base font-bold flex-1"
-              numberOfLines={1}
-            >
-              {floor.name}
-            </Text>
+            <View className="flex-1">
+              <Text style={{ color: Colors.text }} className="text-base font-bold" numberOfLines={1}>
+                {floor.name}
+              </Text>
+              {!!floor.tenantName && (
+                <Text style={{ color: "#94a3b8" }} className="text-xs" numberOfLines={1}>
+                  {floor.tenantName}
+                </Text>
+              )}
+            </View>
           </View>
 
           <View className="flex-row items-center gap-2">
@@ -139,6 +143,19 @@ export default function FloorCard({ floor, onAction }: Props) {
             </Text>
           </View>
         </View>
+
+        {/* Quick collect */}
+        {floor.remaining > 0 && (
+          <Pressable
+            onPress={() => onAction?.("collect", floor.id)}
+            className="mt-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl py-2 items-center flex-row justify-center gap-1.5"
+          >
+            <Feather name="plus-circle" size={15} color="#22c55e" />
+            <Text className="text-emerald-400 text-sm font-semibold">
+              Collect Rent
+            </Text>
+          </Pressable>
+        )}
       </View>
 
       <FloorCardMenu

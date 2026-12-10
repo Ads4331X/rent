@@ -1,6 +1,7 @@
 import { Colors } from "@/constants/theme";
 import {
   addPayment,
+  getBillItems,
   getFloorDetailWithId,
   updateFloorDetails,
 } from "@/services/floorServices";
@@ -16,9 +17,12 @@ export default function Page() {
 
   const [form, setForm] = useState({
     floorName: "",
+    tenantName: "",
     rent: 0,
     electricityRate: 0,
     electricityUnit: 0,
+    prevReading: 0,
+    currReading: 0,
     water: 0,
     garbage: 0,
   });
@@ -27,30 +31,41 @@ export default function Page() {
   const [totalBilled, setTotalBilled] = useState(0);
   const [totalPaid, setTotalPaid] = useState(0);
   const [history, setHistory] = useState<any[]>([]);
+  const [billItems, setBillItems] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  const fetchBillItems = async (billId: number | null) => {
+    if (!billId) {
+      setBillItems([]);
+      return;
+    }
+    const res = await getBillItems(billId);
+    setBillItems(
+      (Array.isArray(res.data) ? res.data : []).map((i: any) => ({
+        id: i.id,
+        name: i.name,
+        quantity: i.quantity,
+        rate: i.rate,
+      })),
+    );
+  };
 
   const fetchDetails = async () => {
     const res = await getFloorDetailWithId(id);
 
     if (res.success) {
+      const elec = res.data?.billItems.find((i: any) => i.name === "Electricity Units");
       const data = {
         floorName: res.data?.name || "",
-
-        rent: res.data?.billItems.find((i) => i.name === "Rent")?.rate || 0,
-
-        electricityRate:
-          res.data?.billItems.find((i) => i.name === "Electricity Units")
-            ?.rate || 0,
-
-        electricityUnit:
-          res.data?.billItems.find((i) => i.name === "Electricity Units")
-            ?.quantity || 0,
-
-        water: res.data?.billItems.find((i) => i.name === "Water")?.rate || 0,
-
-        garbage:
-          res.data?.billItems.find((i) => i.name === "Garbage")?.rate || 0,
+        tenantName: res.data?.tenantName || "",
+        rent: res.data?.billItems.find((i: any) => i.name === "Rent")?.rate || 0,
+        electricityRate: elec?.rate || 0,
+        electricityUnit: elec?.quantity || 0,
+        prevReading: res.data?.prevReading || 0,
+        currReading: res.data?.currReading || 0,
+        water: res.data?.billItems.find((i: any) => i.name === "Water")?.rate || 0,
+        garbage: res.data?.billItems.find((i: any) => i.name === "Garbage")?.rate || 0,
       };
 
       setForm(data);
@@ -59,6 +74,7 @@ export default function Page() {
       setTotalBilled(res.data?.totalBilled ?? 0);
       setTotalPaid(res.data?.totalPaid ?? 0);
       setHistory(res.data?.history ?? []);
+      fetchBillItems(res.data?.id ?? null);
     }
   };
 
@@ -120,6 +136,9 @@ export default function Page() {
         onChange={handleChange}
         onSave={handleSave}
         onAddPayment={handleAddPayment}
+        billId={billId}
+        billItems={billItems}
+        onBillItemsChange={() => fetchBillItems(billId)}
         saving={saving}
         month={billMonth}
         totalBilled={totalBilled}

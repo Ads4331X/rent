@@ -2,17 +2,31 @@ name: Keep Supabase Alive
 
 on:
   schedule:
-    - cron: "0 0 */3 * *" # Runs every 3 days at midnight UTC
-  workflow_dispatch: # Allows manual trigger from GitHub UI
+    - cron: "0 9 */3 * *" # Every 3 days
+  workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Ping Supabase project
         env:
-          SUPABASE_URL: https://tlvdkmxguxehbfvqgqga.supabase.co
-          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRsdmRrbXhndXhlaGJmdnFncWdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg5MTIwMTksImV4cCI6MjA5NDQ4ODAxOX0.EPohnHUGtqfEZc3QbaC8q7Jr2T2r6Iof04xTNqLIZFs
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          curl -X GET "$SUPABASE_URL/rest/v1/" \
-            -H "apikey: $SUPABASE_ANON_KEY"
+          set -euo pipefail
+          URL="${SUPABASE_URL:-https://tlvdkmxguxehbfvqgqga.supabase.co}"
+          KEY="${SUPABASE_ANON_KEY:-}"
+          if [ -z "$KEY" ]; then
+            echo "SUPABASE_ANON_KEY secret missing; using public health ping only"
+            curl -fsS "$URL/auth/v1/health" -H "apikey: $SUPABASE_ANON_KEY" || curl -fsS "$URL/rest/v1/" 
+            exit 0
+          fi
+          # Lightweight query keeps project active; also validates API key.
+          curl -fsS "$URL/rest/v1/floors?select=id&limit=1" \
+            -H "apikey: $KEY" \
+            -H "Authorization: Bearer $KEY" \
+            -H "Accept: application/json" || \
+          curl -fsS "$URL/auth/v1/health" -H "apikey: $KEY"
+          echo "Supabase ping OK"

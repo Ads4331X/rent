@@ -1,3 +1,4 @@
+import { formatNepaliMonthYear } from "@/lib/nepaliCalendar";
 import { supabase } from "@/lib/supabase";
 
 type FloorDefaults = {
@@ -27,7 +28,7 @@ export const currentYearMonth = (): string => {
 /**
  * Auto-generates this month's bill for every floor that doesn't have one yet,
  * using each floor's saved defaults (rent, water, garbage, electricity_rate).
- * This is the "auto rent adder" — call it when the app loads so each tenant's
+ * This is the "auto rent adder" — call it when the app loads so each floor's
  * rent is automatically billed every month.
  */
 export const ensureCurrentBills = async () => {
@@ -185,9 +186,11 @@ export const getFloorWithBills = async () => {
         0,
       ) ?? 0;
 
+    const tenantName = bill?.tenant_name ?? floor.tenant_name ?? "";
     return {
       id: floor.id,
       name: floor.name,
+      tenantName,
       status: bill?.status ?? "no bill",
       totalBilled,
       totalPaid,
@@ -284,7 +287,7 @@ export const getFloorDetailWithId = async (floorID: any) => {
   const { data, error } = await supabase
     .from("floors")
     .select(
-      `name, bills (id, month, status, bill_items (name, quantity, rate), payments (amount_paid))`,
+      `name, tenant_name, bills (id, month, status, tenant_name, prev_reading, curr_reading, notes, bill_items (id, name, quantity, rate), payments (id, amount_paid, method, paid_on, note, created_at))`,
     )
     .eq("id", floorID)
     .single();
@@ -299,33 +302,44 @@ export const getFloorDetailWithId = async (floorID: any) => {
   const bill = bills[0] ?? null;
 
   const totalBilled =
-    bill?.bill_items.reduce(
+    bill?.bill_items?.reduce(
       (s: number, i: any) => s + Number(i.quantity) * Number(i.rate),
       0,
     ) ?? 0;
   const totalPaid =
-    bill?.payments.reduce(
+    bill?.payments?.reduce(
       (s: number, p: any) => s + Number(p.amount_paid),
       0,
     ) ?? 0;
 
-  // Build a full history of bills (most recent first) for the history screen.
   const history = bills.map((b: any) => {
     const billed =
-      b.bill_items.reduce(
+      b.bill_items?.reduce(
         (s: number, i: any) => s + Number(i.quantity) * Number(i.rate),
         0,
       ) ?? 0;
     const paid =
-      b.payments.reduce((s: number, p: any) => s + Number(p.amount_paid), 0) ??
+      b.payments?.reduce((s: number, p: any) => s + Number(p.amount_paid), 0) ??
       0;
+    const rentItem = (b.bill_items ?? []).find((i: any) => i.name === "Rent");
+    const elecItem = (b.bill_items ?? []).find(
+      (i: any) => i.name === "Electricity Units",
+    );
     return {
       id: b.id,
       month: b.month,
       status: b.status,
+      tenantName: b.tenant_name ?? data.tenant_name ?? "",
+      rent: Number(rentItem?.rate ?? 0),
+      prevReading: Number(b.prev_reading ?? 0),
+      currReading: Number(b.curr_reading ?? 0),
+      units: Number(elecItem?.quantity ?? 0),
+      electricityRate: Number(elecItem?.rate ?? 0),
+      electricityAmount: Number(elecItem?.quantity ?? 0) * Number(elecItem?.rate ?? 0),
       totalBilled: billed,
       totalPaid: paid,
       remaining: billed - paid,
+      payments: b.payments ?? [],
     };
   });
 
@@ -334,8 +348,12 @@ export const getFloorDetailWithId = async (floorID: any) => {
     data: {
       id: bill?.id ?? null,
       name: data.name,
+      tenantName: bill?.tenant_name ?? data.tenant_name ?? "",
       status: bill?.status ?? "no bill",
       month: bill?.month ?? null,
+      prevReading: Number(bill?.prev_reading ?? 0),
+      currReading: Number(bill?.curr_reading ?? 0),
+      notes: bill?.notes ?? "",
       totalBilled,
       totalPaid,
       remaining: totalBilled - totalPaid,
@@ -351,75 +369,132 @@ export const updateFloorDetails = async (
   form: Record<string, string | number>,
   billId: number | null,
 ) => {
-  // 1. Update floor name
   const { error: nameError } = await supabase
     .from("floors")
-    .update({ name: form.floorName })
+    .update({ name: form.floorName, tenant_name: String(form.tenantName ?? "") })
     .eq("id", floorId);
-
   if (nameError) return { success: false, error: nameError.message };
 
-  // 2. Upsert floor_defaults (the standard values)
   const { error: defaultsError } = await supabase
     .from("floor_defaults")
     .upsert({
       floor_id: floorId,
-      rent: Number(form.rent),
-      water: Number(form.water),
-      garbage: Number(form.garbage),
-      electricity_rate: Number(form.electricityRate),
+      rent: Number(form.rent) || 0,
+      water: Number(form.water) || 0,
+      garbage: Number(form.garbage) || 0,
+      electricity_rate: Number(form.electricityRate) || 0,
       updated_at: new Date().toISOString(),
     });
-
   if (defaultsError) return { success: false, error: defaultsError.message };
 
-  // 3. If a current bill exists, ensure the standard bill_items rows exist
-  //    (and update them) using upsert.
   if (billId) {
-    const items = [
-      {
-        bill_id: billId,
-        name: "Rent",
-        quantity: 1,
-        rate: Number(form.rent),
-      },
-      {
-        bill_id: billId,
-        name: "Water",
-        quantity: 1,
-        rate: Number(form.water),
-      },
-      {
-        bill_id: billId,
-        name: "Garbage",
-        quantity: 1,
-        rate: Number(form.garbage),
-      },
-      {
-        bill_id: billId,
-        name: "Electricity Units",
-        quantity: Number(form.electricityUnit),
-        rate: Number(form.electricityRate),
-      },
+    const prev = Number(form.prevReading) || 0;
+    const curr = Number(form.currReading) || 0;
+    const units = Math.max(curr - prev, 0);
+    const rate = Number(form.electricityRate) || 0;
+    const rent = Number(form.rent) || 0;
+    const water = Number(form.water) || 0;
+    const garbage = Number(form.garbage) || 0;
+    const total = rent + water + garbage + units * rate;
+
+    const { error: billErr } = await supabase
+      .from("bills")
+      .update({
+        tenant_name: String(form.tenantName ?? ""),
+        prev_reading: prev,
+        curr_reading: curr,
+        total_billed: total,
+      })
+      .eq("id", billId);
+    if (billErr) return { success: false, error: billErr.message };
+
+    const standard = [
+      { name: "Rent", quantity: 1, rate: rent },
+      { name: "Water", quantity: 1, rate: water },
+      { name: "Garbage", quantity: 1, rate: garbage },
+      { name: "Electricity Units", quantity: units, rate },
     ];
 
-    // No unique constraint on (bill_id, name) => use delete+insert to ensure
-    // the standard items always exist for the bill.
-    const { error: deleteError } = await supabase
+    // Update existing standard items; insert missing ones. Preserve custom items.
+    const { data: existing } = await supabase
       .from("bill_items")
-      .delete()
+      .select("id, name")
       .eq("bill_id", billId);
+    const byName = new Map((existing ?? []).map((i: any) => [i.name, i.id]));
 
-    if (deleteError) return { success: false, error: deleteError.message };
+    for (const item of standard) {
+      const existingId = byName.get(item.name);
+      if (existingId) {
+        const { error } = await supabase
+          .from("bill_items")
+          .update({ quantity: item.quantity, rate: item.rate })
+          .eq("id", existingId);
+        if (error) return { success: false, error: error.message };
+      } else {
+        const { error } = await supabase
+          .from("bill_items")
+          .insert({ bill_id: billId, ...item });
+        if (error) return { success: false, error: error.message };
+      }
+    }
 
-    const { error: insertError } = await supabase
-      .from("bill_items")
-      .insert(items);
+    // Recompute total including any custom items.
+    await recomputeBillTotal(billId);
 
-    if (insertError) return { success: false, error: insertError.message };
+    // Sync status based on payments.
+    const { data: payments } = await supabase
+      .from("payments")
+      .select("amount_paid")
+      .eq("bill_id", billId);
+    const paid = (payments ?? []).reduce((s: number, p: any) => s + Number(p.amount_paid), 0);
+    const { data: billRow } = await supabase
+      .from("bills")
+      .select("total_billed")
+      .eq("id", billId)
+      .single();
+    const billed = Number(billRow?.total_billed ?? total);
+    const status = billed <= 0 ? "pending" : paid >= billed ? "paid" : paid > 0 ? "partial" : "pending";
+    await supabase.from("bills").update({ status }).eq("id", billId);
   }
 
   return { success: true };
+};
+
+export const getOverdueTotal = async () => {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return { success: false, error: "Not logged in", data: 0 };
+
+  const { data, error } = await supabase
+    .from("floors")
+    .select(
+      `bills (month, bill_items (rate, quantity), payments (amount_paid))`,
+    )
+    .eq("owner_id", session.user.id);
+
+  if (error) return { success: false, error: error.message, data: 0 };
+
+  const currentStart = currentMonthStartISO();
+  let overdue = 0;
+
+  for (const floor of data ?? []) {
+    for (const b of (floor.bills ?? []) as any[]) {
+      // Skip the current month and any future bills.
+      if (String(b.month).localeCompare(currentStart) >= 0) continue;
+      const billed = (b.bill_items ?? []).reduce(
+        (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
+        0,
+      );
+      const paid = (b.payments ?? []).reduce(
+        (s: number, p: any) => s + Number(p.amount_paid),
+        0,
+      );
+      overdue += Math.max(billed - paid, 0);
+    }
+  }
+
+  return { success: true, data: overdue };
 };
 
 export const getDashboardSummary = async () => {
@@ -437,10 +512,81 @@ export const getDashboardSummary = async () => {
     0,
   );
 
+  const overdueRes = await getOverdueTotal();
+  const totalOverdue = overdueRes.success ? Number(overdueRes.data) : 0;
+
   return {
     success: true,
-    data: { totalFloors, totalEarned, totalPending },
+    data: { totalFloors, totalEarned, totalPending, totalOverdue },
   };
+};
+
+/* -------------------------
+   FLOOR-WISE RENT STATUS REPORT
+---------------------------- */
+export type RentStatusRow = {
+  floorId: number;
+  name: string;
+  paidUpToLabel: string;
+  thisMonthRemaining: number;
+  hasCurrentBill: boolean;
+};
+
+export const getRentStatusReport = async () => {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return { success: false, error: "Not logged in", data: [] };
+
+  const { data, error } = await supabase
+    .from("floors")
+    .select(
+      `id, name, bills (id, month, status, bill_items (rate, quantity), payments (amount_paid))`,
+    )
+    .eq("owner_id", session.user.id)
+    .order("created_at", { ascending: true });
+
+  if (error) return { success: false, error: error.message, data: [] };
+
+  const current = currentYearMonth();
+
+  const rows: RentStatusRow[] = (data ?? []).map((floor) => {
+    const bills = [...(floor.bills ?? [])].sort((a: any, b: any) =>
+      String(a.month).localeCompare(String(b.month)),
+    );
+
+    let paidUpTo: string | null = null;
+    let thisMonthRemaining = 0;
+    let hasCurrentBill = false;
+
+    for (const b of bills as any[]) {
+      const billed = (b.bill_items ?? []).reduce(
+        (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
+        0,
+      );
+      const paid = (b.payments ?? []).reduce(
+        (s: number, p: any) => s + Number(p.amount_paid),
+        0,
+      );
+      const monthKey = monthKeyOf(b.month);
+
+      if (billed > 0 && paid >= billed) paidUpTo = b.month;
+      if (monthKey === current) {
+        hasCurrentBill = true;
+        thisMonthRemaining = Math.max(billed - paid, 0);
+      }
+    }
+
+    return {
+      floorId: floor.id,
+      name: floor.name,
+      paidUpToLabel: paidUpTo ? formatNepaliMonthYear(paidUpTo) : "Not paid yet",
+      thisMonthRemaining,
+      hasCurrentBill,
+    };
+  });
+
+  return { success: true, data: rows };
 };
 
 export const getFloorsForPayment = async () => {
@@ -492,27 +638,154 @@ export const addPayment = async (
   amount: number,
   totalBilled: number,
   currentTotalPaid: number,
+  method?: string,
 ) => {
   if (!billId) return { success: false, error: "No bill found" };
   if (!amount || amount <= 0)
     return { success: false, error: "Enter a valid amount" };
 
-  const { error: insertError } = await supabase
+  const payload: any = { bill_id: billId, amount_paid: amount, method: method ?? null };
+  // paid_on column exists in new schema; ignore if missing by retrying without it
+  let { data: payment, error: insertError } = await supabase
     .from("payments")
-    .insert({ bill_id: billId, amount_paid: amount });
+    .insert({ ...payload, paid_on: new Date().toISOString().slice(0, 10) })
+    .select("id")
+    .single();
+
+  if (insertError && /paid_on/.test(insertError.message)) {
+    const retry = await supabase
+      .from("payments")
+      .insert(payload)
+      .select("id")
+      .single();
+    payment = retry.data as any;
+    insertError = retry.error as any;
+  }
 
   if (insertError) return { success: false, error: insertError.message };
 
-  // If this payment covers the remaining balance, mark bill as paid
   const newTotalPaid = currentTotalPaid + amount;
-  if (newTotalPaid >= totalBilled) {
-    const { error: updateError } = await supabase
-      .from("bills")
-      .update({ status: "paid" })
-      .eq("id", billId);
+  let status = "pending";
+  if (totalBilled > 0 && newTotalPaid >= totalBilled) status = "paid";
+  else if (newTotalPaid > 0) status = "partial";
+  await supabase.from("bills").update({ status }).eq("id", billId);
 
-    if (updateError) return { success: false, error: updateError.message };
-  }
+  return { success: true, data: { id: payment?.id ?? null } };
+};
 
+/* -------------------------
+   CUSTOM BILL ITEMS
+-------------------------- */
+export const getBillItems = async (billId: number) => {
+  const { data, error } = await supabase
+    .from("bill_items")
+    .select("*")
+    .eq("bill_id", billId)
+    .order("created_at", { ascending: true });
+
+  if (error) return { success: false, error: error.message, data: [] };
+  return { success: true, data: data ?? [] };
+};
+
+export const addCustomBillItem = async (
+  billId: number,
+  name: string,
+  rate: number,
+  quantity: number,
+) => {
+  if (!name.trim()) return { success: false, error: "Item name is required" };
+
+  const { data, error } = await supabase
+    .from("bill_items")
+    .insert({ bill_id: billId, name, rate, quantity })
+    .select("id")
+    .single();
+
+  if (error) return { success: false, error: error.message };
+
+  // Recompute the bill's total
+  await recomputeBillTotal(billId);
+
+  return { success: true, data: { id: data.id } };
+};
+
+export const removeCustomBillItem = async (itemId: number, billId: number) => {
+  const { error } = await supabase.from("bill_items").delete().eq("id", itemId);
+  if (error) return { success: false, error: error.message };
+
+  await recomputeBillTotal(billId);
   return { success: true };
+};
+
+const recomputeBillTotal = async (billId: number) => {
+  const { data: items } = await supabase
+    .from("bill_items")
+    .select("rate, quantity")
+    .eq("bill_id", billId);
+
+  const total = (items ?? []).reduce(
+    (s: number, i: any) => s + Number(i.rate) * Number(i.quantity),
+    0,
+  );
+
+  await supabase.from("bills").update({ total_billed: total }).eq("id", billId);
+};
+
+/* -------------------------
+   PAYMENT METHODS & RECEIPTS
+-------------------------- */
+export const getPaymentMethods = async () => {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return { success: false, error: "Not logged in", data: [] };
+
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .select("*")
+    .eq("owner_id", session.user.id)
+    .order("created_at", { ascending: true });
+
+  if (error) return { success: false, error: error.message, data: [] };
+  return { success: true, data: data ?? [] };
+};
+
+export const getPaymentHistory = async (billId: number) => {
+  const { data, error } = await supabase
+    .from("payments")
+    .select("*")
+    .eq("bill_id", billId)
+    .order("created_at", { ascending: false });
+
+  if (error) return { success: false, error: error.message, data: [] };
+  return { success: true, data: data ?? [] };
+};
+
+export const ensurePaymentMethods = async () => {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return { success: false, error: "Not logged in", data: [] };
+  const defaults = ["Cash", "Bank Transfer", "eSewa", "Khalti"];
+  // insert defaults if none exist
+  const { data: existing } = await supabase
+    .from("payment_methods")
+    .select("name")
+    .eq("owner_id", session.user.id);
+  const names = new Set((existing ?? []).map((m: any) => m.name));
+  const toInsert = defaults.filter((n) => !names.has(n)).map((name) => ({ owner_id: session.user.id, name }));
+  if (toInsert.length) await supabase.from("payment_methods").insert(toInsert);
+  return getPaymentMethods();
+};
+
+export const generateReceipt = async (paymentId: number) => {
+  const { data, error } = await supabase
+    .from("payments")
+    .select(`*, bills (floor_id, month, total_billed, floors (name))`)
+    .eq("id", paymentId)
+    .single();
+
+  if (error) return { success: false, error: error.message, data: null };
+
+  return { success: true, data };
 };

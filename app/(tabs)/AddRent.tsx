@@ -1,11 +1,17 @@
-import { addPayment, getFloorsForPayment } from "@/services/floorServices";
+import {
+  addPayment,
+  generateReceipt,
+  getFloorsForPayment,
+  ensurePaymentMethods,
+} from "@/services/floorServices";
 import AntDesign from "@expo/vector-icons/AntDesign";
-import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Pressable,
   Text,
   TextInput,
@@ -33,6 +39,9 @@ export default function AddRentScreen() {
   const [amount, setAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [methods, setMethods] = useState<string[]>([]);
+  const [method, setMethod] = useState("");
+  const [receipt, setReceipt] = useState<any>(null);
 
   const fetchFloors = useCallback(async () => {
     setLoading(true);
@@ -44,8 +53,21 @@ export default function AddRentScreen() {
   useFocusEffect(
     useCallback(() => {
       fetchFloors();
+      ensurePaymentMethods().then((r: any) => {
+        const m = Array.isArray(r?.data) ? r.data.map((x: any) => x.name) : [];
+        setMethods(m);
+        setMethod((prev) => (m.includes(prev) ? prev : (m[0] ?? "")));
+      });
     }, [fetchFloors]),
   );
+
+  const { floorId } = useLocalSearchParams<{ floorId?: string }>();
+
+  useEffect(() => {
+    if (!floorId) return;
+    const match = floors.find((f) => f.floorId === Number(floorId));
+    if (match) setSelectedFloor(match);
+  }, [floorId, floors]);
 
   const handleSubmit = async () => {
     if (!selectedFloor?.billId) {
@@ -65,18 +87,26 @@ export default function AddRentScreen() {
       amt,
       selectedFloor.totalBilled,
       selectedFloor.totalPaid,
+      method || undefined,
     );
 
-    setSubmitting(false);
-
     if (!res.success) {
+      setSubmitting(false);
       setError(res.error ?? "Failed to record payment");
       return;
     }
 
+    setSubmitting(false);
     Alert.alert("Success", "Payment recorded successfully.");
     setAmount("");
     setSelectedFloor(null);
+
+    // Fetch receipt for the recorded payment
+    if (res.data?.id) {
+      const rec = await generateReceipt(res.data.id);
+      if (rec.success && rec.data) setReceipt(rec.data);
+    }
+
     fetchFloors();
   };
 
@@ -122,12 +152,10 @@ export default function AddRentScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-slate-900">
+    <SafeAreaView className="flex-1 bg-slate-950">
       <View className="px-4 pt-4">
-        <Text className="text-white text-2xl font-bold">Add Rent</Text>
-        <Text className="text-slate-500 mt-1">
-          Record a payment against a floor&apos;s current bill.
-        </Text>
+        <Text className="text-white text-2xl font-bold">Collect Rent</Text>
+        <Text className="text-slate-400 mt-1">Select a floor, enter amount, and save payment.</Text>
       </View>
 
       <View className="flex-1 mt-4 px-4">
@@ -158,7 +186,7 @@ export default function AddRentScreen() {
               Due: NRS {Math.max(selectedFloor.remaining, 0).toLocaleString()}
             </Text>
 
-            <View className="flex-row gap-2">
+            <View className="flex-row gap-2 mb-3">
               <View className="flex-1 rounded-2xl px-4 py-1 bg-slate-900 border border-slate-700">
                 <TextInput
                   placeholder="Amount received"
@@ -183,12 +211,95 @@ export default function AddRentScreen() {
               </Pressable>
             </View>
 
+            {/* Payment method selector */}
+            {methods.length > 0 && (
+              <View className="flex-row flex-wrap gap-2 mb-1">
+                {methods.map((m) => (
+                  <Pressable
+                    key={m}
+                    onPress={() => setMethod(m)}
+                    className={`rounded-xl px-4 py-2 border ${
+                      method === m
+                        ? "bg-rose-500/20 border-rose-500"
+                        : "bg-slate-900 border-slate-700"
+                    }`}
+                  >
+                    <Text
+                      className={
+                        method === m ? "text-rose-400" : "text-slate-300"
+                      }
+                    >
+                      {m}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+
             {!!error && (
               <Text className="text-red-500 text-sm mt-3">{error}</Text>
             )}
           </View>
         )}
       </View>
+
+      {/* Receipt modal */}
+      <Modal
+        visible={!!receipt}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setReceipt(null)}
+      >
+        <Pressable
+          className="flex-1 justify-end bg-black/50"
+          onPress={() => setReceipt(null)}
+        >
+          <Pressable
+            className="rounded-t-3xl bg-slate-900 p-6"
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View className="items-center pb-4">
+              <View className="h-1 w-10 rounded-full bg-slate-700" />
+            </View>
+            <Text className="text-white text-xl font-bold text-center">
+              Payment Receipt
+            </Text>
+            <Text className="text-slate-500 text-center text-xs mt-1">
+              {receipt?.bills?.floors?.name ?? "Rent Payment"}
+            </Text>
+
+            <View className="rounded-2xl bg-slate-800 border border-slate-700 p-4 mt-4 gap-2">
+              <View className="flex-row justify-between">
+                <Text className="text-slate-400">Amount</Text>
+                <Text className="text-white font-bold">
+                  NRS {Number(receipt?.amount_paid ?? 0).toLocaleString()}
+                </Text>
+              </View>
+              {receipt?.method && (
+                <View className="flex-row justify-between">
+                  <Text className="text-slate-400">Method</Text>
+                  <Text className="text-white">{receipt.method}</Text>
+                </View>
+              )}
+              <View className="flex-row justify-between">
+                <Text className="text-slate-400">Date</Text>
+                <Text className="text-white">
+                  {receipt?.created_at
+                    ? new Date(receipt.created_at).toLocaleDateString()
+                    : "-"}
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => setReceipt(null)}
+              className="mt-5 bg-rose-600 rounded-2xl py-3 items-center"
+            >
+              <Text className="text-white font-bold">Close</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }

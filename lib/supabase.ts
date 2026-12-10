@@ -6,7 +6,7 @@ import { Platform } from "react-native";
 
 const supabaseUrl = String(process.env.EXPO_PUBLIC_SUPABASE_URL);
 const supabaseAnonKey = String(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
-console.log(supabaseUrl, supabaseAnonKey);
+
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
